@@ -472,15 +472,18 @@ export class Scene {
     });
     for (const id of this.sessPos.keys()) if (!w.sessions.has(id)) this.sessPos.delete(id);
 
-    const slots = w.pods.reduce((m, p) => Math.max(m, p.slot + 1), 0);
-    const cols = slots <= 2 ? 1 : Math.ceil(Math.sqrt(slots));
-    const rowsP = Math.ceil(slots / cols);
-    const ph = w.pods.reduce((m, p) => Math.max(m, podGeom(p.spec.tp).h), 0);
+    const active = w.pods.filter((p) => p.state !== "terminated").sort((a, b) => a.slot - b.slot || a.id - b.id);
+    const indexOf = new Map(active.map((p, i) => [p.id, i]));
+    const count = active.length;
+    const cols = count <= 2 ? 1 : Math.ceil(Math.sqrt(count));
+    const rowsP = Math.ceil(count / cols);
+    const ph = (active.length ? active : w.pods).reduce((m, p) => Math.max(m, podGeom(p.spec.tp).h), 0);
     for (const pod of w.pods) {
-      const tx = PODS_X + (pod.slot % cols) * (PW + 44);
-      const ty = (Math.floor(pod.slot / cols) - (rowsP - 1) / 2) * (ph + 80) - ph / 2;
+      const idx = indexOf.get(pod.id);
       const cur = this.podPos.get(pod.id);
       const alive = pod.state !== "terminated" && pod.state !== "draining";
+      const tx = idx !== undefined ? PODS_X + (idx % cols) * (PW + 44) : (cur?.x ?? PODS_X);
+      const ty = idx !== undefined ? (Math.floor(idx / cols) - (rowsP - 1) / 2) * (ph + 80) - ph / 2 : (cur?.y ?? -ph / 2);
       if (!cur) this.podPos.set(pod.id, { x: tx, y: ty, a: 0, i: 1 });
       else {
         cur.x += (tx - cur.x) * k;
@@ -498,7 +501,7 @@ export class Scene {
       }
     }
     let bottom = 200;
-    for (const pod of w.pods) {
+    for (const pod of active.length ? active : w.pods) {
       const pp = this.podPos.get(pod.id)!;
       bottom = Math.max(bottom, pp.y + podGeom(pod.spec.tp).h + 50);
     }

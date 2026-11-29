@@ -127,4 +127,42 @@ test.describe("restarting the fleet", () => {
     await alive(page);
     expect(errors).toEqual([]);
   });
+
+  test("scaling 1 -> 10 -> 100 then switching to 70B and fixing to 2 GPUs keeps pods centered and serving", async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors = guard(page);
+    await page.goto("/");
+    await page.getByTestId("speed-1").click();
+    await page.getByTestId("send-1").click();
+    await page.waitForTimeout(400);
+    await page.getByTestId("send-10").click();
+    await page.waitForTimeout(400);
+    await page.getByTestId("send-100").click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as Win).__live.world().pods.filter((p) => p.state === "ready").length), { timeout: 15_000 }).toBeGreaterThan(2);
+
+    await openGroups(page);
+    await pick(page, "model", "Llama 3.1 70B");
+    await expect(page.getByTestId("fit-banner")).toBeVisible();
+    await page.getByTestId("fit-fix-tp").click();
+    await expect(page.getByTestId("fit-banner")).toHaveCount(0);
+
+    await expect.poll(() => page.evaluate(() => (window as unknown as Win).__live.world().pods.some((p) => p.state === "ready")), { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(1000);
+    // Active pods must be vertically centered around y = 0, not pushed below the graph
+    const centerY = await page.evaluate(() => {
+      const l = (window as unknown as Win).__live;
+      const w = l.world();
+      const rects = w.pods
+        .filter((p) => p.state !== "terminated")
+        .map((p) => l.scene.rectOf(w, { type: "pod", id: p.id, part: "all" }))
+        .filter((r): r is { x: number; y: number; w: number; h: number } => r !== null);
+      const minY = Math.min(...rects.map((r) => r.y));
+      const maxY = Math.max(...rects.map((r) => r.y + r.h));
+      return (minY + maxY) / 2;
+    });
+    expect(Math.abs(centerY)).toBeLessThan(20);
+    await expect.poll(() => page.evaluate(() => (window as unknown as Win).__live.world().m.completed), { timeout: 30_000 }).toBeGreaterThan(0);
+    await alive(page);
+    expect(errors).toEqual([]);
+  });
 });

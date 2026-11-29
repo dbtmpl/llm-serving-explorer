@@ -136,6 +136,10 @@ export function advance(w: World, dt: number): void {
 export function setParam<K extends keyof Params>(w: World, key: K, value: Params[K]): void {
   if (w.params[key] === value) return;
   w.params[key] = value;
+  if (key === "model") {
+    w.remote.clear();
+    w.remoteBytes = 0;
+  }
   if (RESTART_KEYS.includes(key)) restartFleet(w);
   if (key === "routerReplicas" || key === "syncIntervalS") syncRouterTopology(w);
 }

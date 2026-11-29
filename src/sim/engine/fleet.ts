@@ -13,7 +13,7 @@ import { applyPlan, planStep } from "./step.js";
 
 function createPod(w: World): Pod {
   const spec = replicaSpec(w.params);
-  const taken = new Set(w.pods.map((p) => p.slot));
+  const taken = new Set(w.pods.filter((p) => p.state !== "terminated").map((p) => p.slot));
   let slot = 0;
   while (taken.has(slot)) slot++;
   const live = livePods(w);
