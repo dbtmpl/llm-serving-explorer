@@ -154,7 +154,7 @@ export const DEFAULT_PARAMS: Params = {
   minPods: 0,
   maxPods: 16,
   coldStartS: 2,
-  scaleDownIdleS: 12,
+  scaleDownIdleS: 7,
   dramGB: 32,
   ssdGB: 128,
   remoteGB: 256,
