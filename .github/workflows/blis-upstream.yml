@@ -30,19 +30,12 @@ jobs:
           git clone --quiet https://github.com/inference-sim/inference-sim.git "$RUNNER_TEMP/inference-sim"
           echo "BLIS_SRC=$RUNNER_TEMP/inference-sim" >> "$GITHUB_ENV"
           echo "Upstream head: $(git -C "$RUNNER_TEMP/inference-sim" rev-parse HEAD); pinned: $(grep -E '^[0-9a-f]{40}$' conformance/refs/blis/lock | head -n 1)"
-          echo "GO_VERSION=$(jq -r .toolchain "$RUNNER_TEMP/inference-sim/stack.json" | sed 's/^go//')" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
 
       - name: Build BLIS
-        run: |
-          set -euo pipefail
-          cd "$BLIS_SRC"
-          go build -o "$RUNNER_TEMP/blis" main.go
-          echo "BLIS_BIN=$RUNNER_TEMP/blis" >> "$GITHUB_ENV"
+        uses: ./.github/actions/build-blis
+        with:
+          blis-src: ${{ env.BLIS_SRC }}
+          blis-bin: ${{ runner.temp }}/blis
 
       - uses: pnpm/action-setup@v4
 

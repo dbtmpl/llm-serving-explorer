@@ -1,0 +1,52 @@
+name: Build BLIS
+description: Set up the Go toolchain named by inference-sim, cache Go modules, and build the BLIS binary with retries on transient Go proxy errors.
+inputs:
+  blis-src:
+    description: Path to the inference-sim checkout
+    required: true
+  blis-bin:
+    description: Output path for the built blis binary
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read BLIS Go version and go.sum hash
+      id: meta
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "go-version=$(jq -r .toolchain "${{ inputs.blis-src }}/stack.json" | sed 's/^go//')" >> "$GITHUB_OUTPUT"
+        echo "gomod-hash=$(sha256sum "${{ inputs.blis-src }}/go.sum" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-go@v5
+      with:
+        go-version: ${{ steps.meta.outputs.go-version }}
+        cache: false
+
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: ${{ runner.os }}-go-${{ steps.meta.outputs.go-version }}-blis-${{ steps.meta.outputs.gomod-hash }}
+        restore-keys: |
+          ${{ runner.os }}-go-${{ steps.meta.outputs.go-version }}-blis-
+
+    - name: Build BLIS
+      shell: bash
+      run: |
+        set -euo pipefail
+        go version
+        cd "${{ inputs.blis-src }}"
+        for attempt in 1 2 3; do
+          if go mod download && go build -o "${{ inputs.blis-bin }}" main.go; then
+            echo "BLIS_BIN=${{ inputs.blis-bin }}" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ "$attempt" -lt 3 ]; then
+            echo "::warning::BLIS Go download/build failed on attempt $attempt; retrying with HTTP/1.1 Go client after 5s"
+            sleep 5
+            export GODEBUG=http2client=0
+          fi
+        done
+        exit 1
