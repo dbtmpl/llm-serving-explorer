@@ -138,7 +138,7 @@ The router picks a pod (one copy of the model on its GPUs) for each request. Non
 This wait counts towards the time to first token. It is why fleets keep a warm minimum of pods that are always running (the "min pods" slider, {minPods} now): scaling to zero saves money, but someone then pays the cold start [@knativeAutoscaling], [@llmdAutoscaling].
 
 ### dive
-coldstart, littles, routeroverhead
+coldstart, littles
 
 ## `scale.up` The autoscaler adds pods
 _Where:_ Beside the router, every time the autoscaler raises the number of pods. The body is built from one demand sentence, one "needed" sentence and, when the pod limit is reached, the cap sentence. The detail adds the disaggregation sentence when prefill and decode run on separate pools.
