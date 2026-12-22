@@ -45,7 +45,7 @@ _Where:_ Left menu, "Serving architecture" panel, shown under "What this step ad
 Chunked prefill, prefix cache, cache-aware routing
 
 ### adds
-Three fixes that arrived together. A long prompt is prefilled in chunks under a per-step token budget, so it no longer stalls every running stream for its whole length. Finished sequences keep their blocks, so a follow-up turn only prefills its new tokens. And the router sends a session back to the pod that holds its cache.
+Three fixes that arrived together. A long prompt is prefilled in chunks under a per-step token budget, so it no longer stalls every running stream for its whole length. Finished sequences keep their blocks, so a follow-up turn only prefills its new tokens. And the router uses soft prefix affinity—a weighted score against queue depth and KV utilisation rather than hard session pinning—so follow-up turns return to a warm pod when it has headroom and spill over cleanly under overload or outages.
 
 ### source
 [Sarathi-Serve (Agrawal et al., OSDI 2024)][@agrawal2024] for chunked prefill; [SGLang RadixAttention][@zheng2023] and [vLLM automatic prefix caching][@vllmPrefixCaching]; prefix-aware routing in [llm-d][@llmdScheduling], [SGLang router][@sglangRepo], [Dynamo][@dynamoRepo].

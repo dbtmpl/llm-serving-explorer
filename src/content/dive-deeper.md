@@ -150,10 +150,49 @@ _Where:_ Dive deeper drop-down in the step-through box, under the steps `req.rou
 Routing by cached prefix: affinity against load balance
 
 ### body
-A request's cost depends on the pod it lands on, because only the tokens that pod has not already cached must be computed. A balancer that ignores this spreads a conversation's turns over the pods. With $k$ pods and requests spread evenly, a returning conversation lands on the pod that holds its cache with probability about $1/k$, so hits become rare as the fleet grows. Sending requests to the pod with the cache raises the hit rate but concentrates load, and a popular prefix becomes a hot key. The rule has to say when load wins. Preble's answer is to exploit the cache when it saves more than it costs and otherwise balance load [@srivatsa2024]; llm-d scores each pod on cache, memory and queue with weights, the score used here [@llmdScheduling], [@gatewayInferenceExtension]. Real routers learn what each pod holds from the pods' reported cache events [@llmdKvCacheIndexer].
+A request's cost depends on the pod it lands on, because only uncached tokens must be prefilled. A cache-blind balancer spreads turns across $k$ pods, so a returning conversation hits its warm cache with probability about $1/k$ as the fleet grows. Conversely, hard-pinning a session to one pod creates hot keys and breaks under overload or pod outages. Production routers therefore use **soft prefix affinity**, not hard session pinning: prefix match is a weighted score competing with queue depth, KV utilisation and load-override gates, so sessions return to a warm pod when it has headroom and spill over cleanly when it saturates [@llmdScheduling], [@gatewayInferenceExtension]. Preble similarly exploits cache only when reuse saves more than queueing costs [@srivatsa2024]. Real routers learn which pods hold each prefix from engine cache events rather than tracking session-to-pod sticks [@llmdKvCacheIndexer].
 
 ### formula
 $$P(\text{hit}) = \frac{1}{k} \ \text{(round robin)} \qquad \text{vs.} \qquad P(\text{hit}) \to 1 \ \text{(affinity)}$$
+
+## `kvindex` How the router learns cache state
+_Where:_ Dive deeper drop-down in the step-through box, under the steps `req.routed`, `walk.picked`.
+
+### title
+How the router learns cache state: KV events and metadata directories
+
+### body
+A prefix-aware router does not store KV tensors; it keeps a **KV-cache metadata directory** mapping block hashes to the pods holding them, distinct from shared KV-tensor tiers such as LMCache or Mooncake [@lmcache2025], [@qin2024]. Engines publish cache mutations over ZeroMQ—`BlockStored`, `BlockRemoved` and `AllBlocksCleared`—which an indexer ingests into an in-memory map or a shared Redis store across multiple endpoint-picker replicas [@llmdKvCacheIndexer]. Because the directory is only a best-effort routing hint, event batching, delivery lag, dropped frames or sequence gaps cause a cache miss and recompute rather than wrong output. Sharing the index over Redis Cluster introduces a subtle constraint: keys hash to different slots, so multi-key `MULTI/EXEC` transactions fail with `CROSSSLOT` unless keys share a hash tag or updates are pipelined per slot instead of executed atomically.
+
+## `blockkeys` Router canonical block keys vs. engine block keys
+_Where:_ Dive deeper drop-down in the step-through box, under the steps `walk.picked`, `req.admitted.hit`, `walk.kvmap`.
+
+### title
+Router canonical block keys vs. engine block keys
+
+### body
+A router's canonical block hash $R$ and an engine's internal block hash $E$ rarely match: engines may use a different hash function, a per-instance seed or salt, or a different physical block size than the router's canonical stride [@vllmPrefixCaching], [@llmdKvCacheIndexer]. When a pod publishes `BlockStored`, the event carries the block's raw token IDs alongside $E$, so the router can recompute its own canonical key $R$ and record the block as warm. When the pod later evicts that block, however, `BlockRemoved` carries only the opaque engine key $E$—never the tokens. To process evictions, the router maintains a reverse translation table from engine keys $E$ back to canonical keys $R$. When router and engine block sizes match, the mapping is `1:1`; when engine blocks are larger, one engine block maps `1:many` to several canonical blocks; when engine blocks are smaller, `many:1` constituent engine blocks each link back to the enclosing canonical block so evicting any piece invalidates it.
+
+## `pendingwarmth` Speculative warmth and abort rollback
+_Where:_ Dive deeper drop-down in the step-through box, under the steps `req.routed`, `req.failed`.
+
+### title
+Speculative warmth, blind windows and abort rollback
+
+### body
+Between routing a cold prompt to a pod and receiving its `BlockStored` event lies a cold-to-warm blind window: concurrent requests sharing that prefix see no warm pod yet and spread across the fleet, duplicating prefill work [@llmdKvCacheIndexer], [@llmdScheduling]. Routers close this window with a **speculative index** of pending warmth, provisionally marking the prompt's blocks warm on the chosen pod at dispatch before the engine confirms them. The hazard is **phantom warmth**: if the request aborts, returns 4xx or 5xx, or the client disconnects before the first token, the pod never populated those blocks, so future traffic keeps herding onto a cold pod until the speculative entry is rolled back on error. Upstream proxy failover creates the same trap: when the proxy retries on a backup pod, the router must inspect which endpoint actually served the request rather than the initial pick, rolling back phantom warmth on the unserved primary.
+
+## `routeroverhead` Router control-plane overhead
+_Where:_ Dive deeper drop-down in the step-through box, under the steps `step.tokens.stream`.
+
+### title
+Router control-plane overhead: locks, streams and timers
+
+### body
+At high request rates or 100k-token contexts, the router itself can become the tail-latency bottleneck [@dean2013], [@gatewayInferenceExtension]. Every routing decision reads the KV index across thousands of block keys; if cache-event ingestion or abort rollbacks hold a reader-writer write lock while walking long block lists, writer-preferring locks queue incoming readers and stall incoming routing reads on that router replica. Streaming responses compound the cost through Little's law [@little1961]: with arrival rate $\lambda$ and stream duration $W$, the router holds $L = \lambda W$ concurrent streams open. In Envoy `ext_proc` architectures, intercepting every SSE chunk [@sseSpec] multiplies per-request goroutine, channel and gRPC overhead by the output length, whereas end-of-stream fast paths avoid per-token round trips. Even idle clusters pay overhead if flow-control queues wake on fixed periodic timer ticks instead of event-driven deadlines [@llmdFlowControl].
+
+### formula
+$$L_{\text{streams}} = \lambda \cdot W_{\text{stream}}$$
 
 ## `kvcache` The KV cache as stored computation: cold but never stale
 _Where:_ Dive deeper drop-down in the step-through box, under the steps `req.followup`, `store.read`, `req.routed`, `walk.picked`, `req.admitted.hit`, `req.admitted.miss`, `store.append`, `session.idle`, `kv.drop`, `walk.evict.return`.
@@ -294,7 +333,7 @@ _Where:_ Dive deeper drop-down in the step-through box, under the steps `req.adm
 Prefill/decode disaggregation
 
 ### body
-Prefill is compute-bound and bursty, decode memory-bound and sensitive to delay, and on one pod each prefill delays every decode. Disaggregation gives them separate pools, each sized and configured for its phase, and moves a request's KV from the prefill pod to a decode pod once [@zhong2024], [@patel2023]. Mooncake builds a whole architecture around the cache and its transfer [@qin2024]. The price is the transfer: the bytes of the prompt's keys and values cross a network link, so the link's bandwidth limits how far apart the pools can be, and it competes with other traffic on the same links. It pays when the delay bound on each token is tight, when prompts are long and when the model is large; for a one-token prompt it is pure added latency. llm-d decides per request whether the prefill pool is worth it [@llmdDisaggregation].
+Prefill is compute-bound and bursty, decode memory-bound and sensitive to delay, and on one pod each prefill delays every decode. Disaggregation separates them into two pools and transfers the prompt's KV once [@zhong2024], [@patel2023], [@qin2024]. The price is moving those KV bytes across the network, which limits pool distance and pays off mainly for long prompts, large models and tight token bounds; llm-d decides per request whether prefill disaggregation is worth it [@llmdDisaggregation]. Splitting execution also complicates failure attribution because responses return through the decode sidecar. In llm-d, the sidecar stamps a stage header (such as `none-prefilled`) when writing `200` streaming headers after prefill succeeds, so if the stream later fails mid-decode the router knows prefill completed. By contrast, a decode abort before headers under concurrent P/D dispatch cancels the in-flight prefill, telling the router to roll back speculative cache warmth on the prefill pod.
 
 ### formula
 $$t_{\text{transfer}} = \frac{L \cdot M_{\text{token}}}{BW_{\text{link}}}$$

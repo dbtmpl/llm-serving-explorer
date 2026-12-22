@@ -286,7 +286,7 @@ Scores candidates with the llm-d prefix-aware formula using [Dahlin's][@dahlin20
 The router keeps a counter and sends the next request to the next pod. It ignores load and cache, so a returning conversation usually lands on a pod that has to compute its history again.
 
 ### dive
-routing, kvcache
+routing, kvindex, pendingwarmth, kvcache
 
 ## `walk.picked` Why this pod
 _Where:_ Step-through only: beside the router, right after the routing policy is explained. The body shows the decision as a table with one row per candidate pod (the numbers the router used, or the rule that decided) and one sentence in words about the notable values; the detail says what the chosen pod holds. The "holds" part names the memory tier when the pod holds some of the prompt.
@@ -382,7 +382,7 @@ and has {load} other requests running or waiting.
 From now to its last token the request stays on this pod, because its saved work lives in that pod's memory.
 
 ### dive
-routing, kvcache
+routing, kvindex, blockkeys, kvcache
 
 ## `walk.arrive` Tokenised again on the pod
 _Where:_ Step-through only: beside the engine of the chosen pod, the first time a request reaches a pod.
@@ -436,7 +436,7 @@ Prefix cache hit
 The engine finds them by the hash of each 16-token block, so only an identical prefix matches [@vllmPrefixCaching]. The cells of this session turn from pale back to full colour: in use again. A follow-up prefill is short, and then comes the usual decode.
 
 ### dive
-kvcache, paged
+kvcache, paged, blockkeys
 
 ## `req.admitted.miss` Rebuilt from text
 _Where:_ Beside the engine of a pod, when a follow-up turn is admitted but no tier holds its KV any more (at most once every four seconds).
@@ -505,7 +505,7 @@ The box under the bars is the same memory as a map: the dark block is the weight
 Each token the bar gains writes more keys and values, so cells in this session's colour appear as it fills. Above the bars, "KV cache used / {pool} GB" says how much of this pool is in use [@kwon2023], [@vllmEngineArgs].
 
 ### dive
-paged, kvbytes
+paged, kvbytes, blockkeys
 
 ## `walk.roofline` Prefill is compute-bound
 _Where:_ Step-through only: beside the roofline gauge of a pod, while a prompt is being prefilled, the first time.
@@ -559,7 +559,7 @@ Each blue dot is a generated token leaving the pod. It is turned back into text 
 One dot per running request per step. Streaming is part of the chat-completions API the engine serves [@vllmOpenAiServer].
 
 ### dive
-streaming, contbatch
+streaming, contbatch, routeroverhead
 
 ## `step.tokens.batch` One weight read, several tokens
 _Where:_ Beside the engine of a pod, the first time a step decodes at least four sequences together.
@@ -937,7 +937,7 @@ Session {sid}: {why}.
 When the reason is a deadline, this is load shedding: rejecting excess work early so that the work that is accepted still meets its deadline [@sreHandlingOverload], [@awsLoadShedding].
 
 ### dive
-deadline, goodput
+deadline, goodput, pendingwarmth
 
 ## `scale.down` Scaled down
 _Where:_ Beside a pod that the autoscaler removes after it sat idle.
